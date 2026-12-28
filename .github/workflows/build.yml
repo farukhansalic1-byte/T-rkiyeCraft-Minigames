@@ -1,1 +1,59 @@
 
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [TCBombTag, TCHumanOrMonster]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kaynak ZIP dosyasini ac
+        id: src
+        run: |
+          if [ -f "${{ matrix.plugin }}.zip" ]; then
+            unzip -oq "${{ matrix.plugin }}.zip"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::${{ matrix.plugin }}.zip depo kokunde yok. Dosya adini kontrol et."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.src.outputs.found == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: '*/pom.xml'
+      - name: Derle
+        if: steps.src.outputs.found == 'true'
+        run: |
+          set -o pipefail
+          mvn -B -U package -f "${{ matrix.plugin }}/pom.xml" 2>&1 | tee build.log && exit 0
+          echo "Indirme sorunu olabilir, bir kez daha deneniyor"
+          sleep 30
+          mvn -B -U package -f "${{ matrix.plugin }}/pom.xml" 2>&1 | tee build.log
+      - uses: actions/upload-artifact@v4
+        if: steps.src.outputs.found == 'true' && success()
+        with:
+          name: ${{ matrix.plugin }}
+          path: ${{ matrix.plugin }}/target/${{ matrix.plugin }}.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.src.outputs.found == 'true'
+        with:
+          name: ${{ matrix.plugin }}-hata-gunlugu
+          path: build.log
+      - name: Hata ozeti
+        if: failure()
+        run: |
+          {
+            echo "### ${{ matrix.plugin }} hatalari"
+            echo '```'
+            if [ -f build.log ]; then grep -E "ERROR|BUILD FAILURE" build.log | head -60; else echo "Derleme baslamadi: ZIP adini kontrol et"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
